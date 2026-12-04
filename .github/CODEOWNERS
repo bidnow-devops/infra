@@ -1,0 +1,12 @@
+*                         @bidnow-devops/platform-team
+
+/terraform/               @bidnow-devops/platform-team
+/platform/                @bidnow-devops/platform-team
+/.github/                 @bidnow-devops/platform-team
+/scripts/                 @bidnow-devops/platform-team
+
+/releases/staging.yaml    @bidnow-devops/developers @bidnow-devops/platform-team
+/releases/prod.yaml       @bidnow-devops/release-approvers
+
+/helm/values/fe-dev/      @bidnow-devops/frontend-team @bidnow-devops/platform-team
+/helm/values/be-dev/      @bidnow-devops/backend-team @bidnow-devops/platform-team

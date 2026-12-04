@@ -1,0 +1,60 @@
+component: backend
+
+env:
+  PORT: "8080"
+  APP_ENV: production
+  LOG_LEVEL: info
+
+probes:
+  startup: { path: /api/healthz, periodSeconds: 2, failureThreshold: 30 }
+  readiness: { path: /api/readyz, periodSeconds: 5, failureThreshold: 3 }
+  liveness: { path: /api/healthz, periodSeconds: 10, failureThreshold: 3 }
+
+ingress:
+  host: example.com
+  path: /api
+  groupName: app-prod
+  groupOrder: 10
+  healthcheckPath: /api/healthz
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+
+db:
+  enabled: true
+  name: app
+
+# The coffee API has no database migrations yet. Re-enable with its migrate command when it does.
+migrations:
+  enabled: false
+  command: ["npm", "run", "migrate"]
+
+# The API does not expose /metrics yet; enabling this makes Prometheus alert on a dead target.
+metrics:
+  enabled: false
+  path: /metrics
+
+networkPolicy:
+  ingressFromCidrs: [10.20.0.0/16]
+  egress:
+    - to:
+        - ipBlock: { cidr: 10.20.100.0/24 }
+        - ipBlock: { cidr: 10.20.101.0/24 }
+        - ipBlock: { cidr: 10.20.102.0/24 }
+      ports:
+        - { protocol: TCP, port: 5432 }
+
+resources:
+  requests: { cpu: 250m, memory: 256Mi }
+  limits: { memory: 512Mi }
+
+# Read-only root filesystem: the API keeps orders.json here (ORDERS_FILE). emptyDir, so it
+# resets when the pod restarts -- move orders to the database for real persistence.
+writableDirs: [/tmp, /app/data]

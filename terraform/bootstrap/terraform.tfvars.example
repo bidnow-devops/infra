@@ -1,0 +1,8 @@
+github_org = "bidnow-devops"
+
+# App repos => the ECR repositories each one may push to.
+# Repo names are case-sensitive: AWS trusts exactly repo:bidnow-devops/<name>:ref:refs/heads/main.
+app_repos = {
+  frontend = ["app-frontend"]
+  backend  = ["app-backend"]
+}

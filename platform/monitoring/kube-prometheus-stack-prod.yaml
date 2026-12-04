@@ -1,0 +1,5 @@
+prometheus:
+  prometheusSpec:
+    retention: 15d
+    retentionSize: 25GB
+    replicas: 1

@@ -1,0 +1,85 @@
+component: ""
+
+release: ""
+
+image:
+  repository: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+containerPort: 8080
+
+env: {}
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+
+probes:
+  startup:
+    path: /healthz
+    failureThreshold: 30
+    periodSeconds: 2
+  readiness:
+    path: /readyz
+    periodSeconds: 5
+    failureThreshold: 3
+  liveness:
+    path: /healthz
+    periodSeconds: 10
+    failureThreshold: 3
+
+service:
+  port: 80
+
+ingress:
+  enabled: true   
+  host: ""
+  path: /
+  groupName: ""
+  groupOrder: 100
+  healthcheckPath: /healthz
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true
+  ingressFromCidrs: []
+  egress: []
+  allowHttpsEgress: false
+
+metrics:
+  enabled: false
+  path: /metrics
+
+db:
+  enabled: false
+  host: ""
+  port: 5432
+  name: app
+  secretArn: ""
+
+migrations:
+  enabled: false
+  command: []
+  activeDeadlineSeconds: 600
+
+writableDirs:
+  - /tmp
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []

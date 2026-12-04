@@ -1,0 +1,44 @@
+name: terraform-apply
+
+on:
+  workflow_call:
+    inputs:
+      stack:
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      role:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    defaults:
+      run:
+        working-directory: terraform/${{ inputs.stack }}
+    env:
+      AWS_REGION: eu-central-1
+      TF_IN_AUTOMATION: "true"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: "~1.17"
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/${{ inputs.role }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: init
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+      - name: plan
+        run: terraform plan -input=false -out=tfplan
+      - name: apply
+        run: terraform apply -input=false tfplan

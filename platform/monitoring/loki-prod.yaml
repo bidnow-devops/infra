@@ -1,0 +1,6 @@
+loki:
+  limits_config:
+    retention_period: 720h
+singleBinary:
+  persistence:
+    size: 50Gi

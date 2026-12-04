@@ -1,0 +1,29 @@
+component: frontend
+replicaCount: 2
+
+env:
+  APP_ENV: staging
+  API_BASE_URL: /api
+
+probes:
+  startup: { path: /, periodSeconds: 2, failureThreshold: 30 }
+  readiness: { path: /, periodSeconds: 5, failureThreshold: 3 }
+  liveness: { path: /, periodSeconds: 10, failureThreshold: 3 }
+writableDirs: [/tmp, /var/cache/nginx]
+
+ingress:
+  host: staging.example.com
+  path: /
+  groupName: app-nonprod
+  groupOrder: 20
+  healthcheckPath: /
+
+podDisruptionBudget:
+  enabled: true
+
+networkPolicy:
+  ingressFromCidrs: [10.10.0.0/16]
+
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { memory: 128Mi }

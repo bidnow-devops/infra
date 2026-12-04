@@ -1,0 +1,60 @@
+name: platform
+
+on:
+  push:
+    branches: [main]
+    paths: ["platform/**", "scripts/platform-install.sh", ".github/workflows/platform.yaml"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Which cluster
+        type: choice
+        options: [nonprod, prod, both]
+        default: both
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: platform
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+
+jobs:
+  nonprod:
+    if: github.event_name == 'push' || inputs.environment != 'prod'
+    runs-on: ubuntu-latest
+    environment: terraform-nonprod
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.20.0
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-terraform-nonprod
+          aws-region: ${{ env.AWS_REGION }}
+      - run: scripts/platform-install.sh nonprod
+
+  prod:
+    needs: nonprod
+    if: >-
+      always() && (
+        (needs.nonprod.result == 'success' && (github.event_name == 'push' || inputs.environment == 'both'))
+        || (github.event_name == 'workflow_dispatch' && inputs.environment == 'prod')
+      )
+    runs-on: ubuntu-latest
+    environment: terraform-prod
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.20.0
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-terraform-prod
+          aws-region: ${{ env.AWS_REGION }}
+      - run: scripts/platform-install.sh prod

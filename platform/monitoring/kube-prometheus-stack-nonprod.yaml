@@ -1,0 +1,4 @@
+prometheus:
+  prometheusSpec:
+    retention: 7d
+    retentionSize: 25GB

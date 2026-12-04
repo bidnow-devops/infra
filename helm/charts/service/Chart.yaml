@@ -1,0 +1,8 @@
+apiVersion: v2
+name: service
+description: >
+  One chart for every HTTP service in this project (frontend and backend).
+  Behaviour differs only through values: the backend turns on database
+  settings, External Secrets and migrations; the frontend doesn't.
+type: application
+version: 1.0.0

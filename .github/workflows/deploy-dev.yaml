@@ -1,0 +1,77 @@
+name: deploy-dev
+
+on:
+  repository_dispatch:
+    types: [deploy-dev]
+  workflow_dispatch:
+    inputs:
+      component:
+        type: choice
+        options: [frontend, backend]
+      digest:
+        description: Image digest (sha256:...)
+        required: true
+      git_sha:
+        description: App commit (for traceability)
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: eu-central-1
+  COMPONENT: ${{ github.event.client_payload.component || inputs.component }}
+  DIGEST: ${{ github.event.client_payload.digest || inputs.digest }}
+  GIT_SHA: ${{ github.event.client_payload.git_sha || inputs.git_sha }}
+
+concurrency:
+  group: deploy-dev-${{ github.event.client_payload.component || inputs.component }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ (github.event.client_payload.component || inputs.component) == 'frontend' && 'fe-dev' || 'be-dev' }}
+      url: ${{ steps.url.outputs.url }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Validate input
+        run: |
+          [[ "$COMPONENT" =~ ^(frontend|backend)$ ]] || { echo "bad component"; exit 1; }
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "bad digest"; exit 1; }
+          if [[ "$COMPONENT" == "frontend" ]]; then echo "NAMESPACE=fe-dev" >> "$GITHUB_ENV"; else echo "NAMESPACE=be-dev" >> "$GITHUB_ENV"; fi
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.20.0
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-deploy-nonprod
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Deploy
+        run: scripts/deploy.sh "$COMPONENT" "$NAMESPACE" "$DIGEST" "dev-${GIT_SHA:0:12}"
+      - name: Resolve app URL
+        id: url
+        run: |
+          url="$(scripts/app-url.sh "$NAMESPACE" "$COMPONENT")"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "APP_URL=$url" >> "$GITHUB_ENV"
+          echo "app URL: $url"
+      - name: Smoke test
+        run: |
+          if [[ "$COMPONENT" == "frontend" ]]; then
+            scripts/smoke-test.sh --frontend "$APP_URL"
+          else
+            scripts/smoke-test.sh --api "$APP_URL"
+          fi
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### deploy-dev: $COMPONENT -> $NAMESPACE"
+            echo "- digest: \`$DIGEST\`"
+            echo "- app commit: \`${GIT_SHA:-n/a}\`"
+            echo "- url: ${APP_URL:-n/a}"
+            echo "- result: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"

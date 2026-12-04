@@ -1,0 +1,139 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: eu-central-1
+  COMPONENT: backend
+  ECR_REPOSITORY: app-backend
+
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --verbose --no-banner
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run test:integration
+      - run: npm run test:contract
+      - name: Dependency vulnerability scan
+        run: npm audit --audit-level=high
+
+  build:
+    needs: [secret-scan, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build image
+        run: docker build -t "$COMPONENT:ci" .
+      - name: Scan image (secrets baked into layers; HIGH/CRITICAL vulns with a fix available)
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: ${{ env.COMPONENT }}:ci
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: aws-actions/configure-aws-credentials@v5
+        if: github.ref == 'refs/heads/main'
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-ecr-push-backend
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Push to ECR (main only)
+        id: push
+        if: github.ref == 'refs/heads/main'
+        run: |
+          registry="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.$AWS_REGION.amazonaws.com"
+          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$registry"
+          image="$registry/$ECR_REPOSITORY:sha-${GITHUB_SHA}"
+          docker tag "$COMPONENT:ci" "$image"
+          docker push "$image"
+          digest="$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="sha-${GITHUB_SHA}" --query 'imageDetails[0].imageDigest' --output text)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed $image ($digest)" >> "$GITHUB_STEP_SUMMARY"
+
+  trigger-dev-deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/create-github-app-token@v2
+        id: app-token
+        with:
+          app-id: ${{ vars.DISPATCH_APP_ID }}
+          private-key: ${{ secrets.DISPATCH_APP_PRIVATE_KEY }}
+          repositories: infra
+      - name: repository_dispatch -> infra/deploy-dev
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY_OWNER}/infra/dispatches" \
+            -f event_type=deploy-dev \
+            -f "client_payload[component]=$COMPONENT" \
+            -f "client_payload[digest]=$DIGEST" \
+            -f "client_payload[git_sha]=$GITHUB_SHA"
+
+  # Proposes this image for staging: infra opens/updates a PR to releases/staging.yaml.
+  # Nothing is deployed until a human merges that PR in infra.
+  request-staging-release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        if: env.COMPONENT == 'backend'
+      - name: API contract version (backend only)
+        id: contract
+        if: env.COMPONENT == 'backend'
+        # Optional: keep the contract version this build implements in a file at the repo root.
+        # Without it, the version already in releases/staging.yaml is kept.
+        run: |
+          if [[ -f api-contract-version ]]; then
+            echo "version=$(tr -d '[:space:]' < api-contract-version)" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/create-github-app-token@v2
+        id: app-token
+        with:
+          app-id: ${{ vars.DISPATCH_APP_ID }}
+          private-key: ${{ secrets.DISPATCH_APP_PRIVATE_KEY }}
+          repositories: infra
+      - name: repository_dispatch -> infra/staging-release-pr
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          CONTRACT: ${{ steps.contract.outputs.version }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "build produced no valid digest: '$DIGEST'"; exit 1; }
+          gh api "repos/${GITHUB_REPOSITORY_OWNER}/infra/dispatches" \
+            -f event_type=staging-release \
+            -f "client_payload[component]=$COMPONENT" \
+            -f "client_payload[digest]=$DIGEST" \
+            -f "client_payload[git_sha]=$GITHUB_SHA" \
+            -f "client_payload[api_contract_version]=$CONTRACT"

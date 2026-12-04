@@ -1,0 +1,109 @@
+name: production
+
+on:
+  push:
+    branches: [main]
+    paths: ["releases/prod.yaml"]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ steps.url.outputs.url }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Read release manifest
+        id: release
+        run: |
+          if scripts/release.sh is-empty releases/prod.yaml; then
+            echo "releases/prod.yaml has no release - nothing to deploy."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          scripts/release.sh validate releases/prod.yaml
+          scripts/release.sh export releases/prod.yaml >> "$GITHUB_ENV"
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        if: steps.release.outputs.skip != 'true'
+        with:
+          version: v3.20.0
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        if: steps.release.outputs.skip != 'true'
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-deploy-prod
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Gate - images were tested in staging
+        if: steps.release.outputs.skip != 'true'
+        run: scripts/release.sh verify-tested releases/prod.yaml
+
+      - name: Record current revisions (for rollback)
+        if: steps.release.outputs.skip != 'true'
+        run: |
+          aws eks update-kubeconfig --name app-prod --region "$AWS_REGION" >/dev/null
+          for c in backend frontend; do
+            rev="$(HELM_DRIVER=configmap helm history "$c" -n prod --max 1 -o json 2>/dev/null | jq -r '.[0].revision // empty')"
+            echo "PREV_REV_${c^^}=${rev}" >> "$GITHUB_ENV"
+            echo "$c currently at revision ${rev:-none}"
+          done
+
+      - name: Deploy backend
+        if: steps.release.outputs.skip != 'true'
+        run: scripts/deploy.sh backend prod "$BE_DIGEST" "$RELEASE"
+      - name: Deploy frontend
+        if: steps.release.outputs.skip != 'true'
+        run: scripts/deploy.sh frontend prod "$FE_DIGEST" "$RELEASE"
+
+      - name: Resolve app URL
+        id: url
+        if: steps.release.outputs.skip != 'true'
+        run: |
+          url="$(scripts/app-url.sh prod frontend)"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "APP_URL=$url" >> "$GITHUB_ENV"
+          echo "app URL: $url"
+
+      - name: Smoke test production
+        if: steps.release.outputs.skip != 'true'
+        run: scripts/smoke-test.sh --frontend "$APP_URL" --api "$APP_URL" --contract "$CONTRACT"
+
+      - name: Roll back on failure
+        if: failure() && steps.release.outputs.skip != 'true'
+        run: |
+          export HELM_DRIVER=configmap
+          for c in frontend backend; do
+            var="PREV_REV_${c^^}"
+            rev="${!var:-}"
+            if [[ -n "$rev" ]]; then
+              echo "Rolling back $c to revision $rev"
+              helm rollback "$c" "$rev" -n prod --wait --timeout 10m
+            else
+              echo "No previous revision of $c (first deploy) - nothing to roll back to."
+            fi
+          done
+          echo "::error::Production deploy of $RELEASE failed and was rolled back. Revert the prod.yaml PR to keep Git in sync."
+
+      - name: Release report
+        if: always() && steps.release.outputs.skip != 'true'
+        run: |
+          {
+            echo "## Production deploy: \`$RELEASE\` - ${{ job.status }}"
+            echo "- url: ${APP_URL:-n/a}"
+            echo "- frontend: \`$FE_DIGEST\`"
+            echo "- backend: \`$BE_DIGEST\`"
+            echo "- API contract: \`$CONTRACT\`"
+            echo "- approved via GitHub Environment 'production' (see run details)"
+          } >> "$GITHUB_STEP_SUMMARY"

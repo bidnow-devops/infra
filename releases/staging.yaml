@@ -1,0 +1,8 @@
+release: ""
+api_contract_version: ""
+frontend:
+  digest: ""
+  git_sha: ""
+backend:
+  digest: ""
+  git_sha: ""

@@ -1,0 +1,113 @@
+name: staging
+
+on:
+  push:
+    branches: [main]
+    paths: ["releases/staging.yaml"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+
+jobs:
+  deploy-and-test:
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ steps.url.outputs.url }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Read release manifest
+        id: release
+        run: |
+          if scripts/release.sh is-empty releases/staging.yaml; then
+            echo "releases/staging.yaml has no release yet - nothing to deploy."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          scripts/release.sh validate releases/staging.yaml
+          scripts/release.sh export releases/staging.yaml >> "$GITHUB_ENV"
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        if: steps.release.outputs.skip != 'true'
+        with:
+          version: v3.20.0
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        if: steps.release.outputs.skip != 'true'
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-deploy-nonprod
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy backend
+        if: steps.release.outputs.skip != 'true'
+        run: scripts/deploy.sh backend staging "$BE_DIGEST" "$RELEASE"
+      - name: Deploy frontend
+        if: steps.release.outputs.skip != 'true'
+        run: scripts/deploy.sh frontend staging "$FE_DIGEST" "$RELEASE"
+
+      - name: Resolve app URL
+        id: url
+        if: steps.release.outputs.skip != 'true'
+        run: |
+          url="$(scripts/app-url.sh staging frontend)"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "APP_URL=$url" >> "$GITHUB_ENV"
+          echo "app URL: $url"
+
+      - name: Smoke + API contract test
+        if: steps.release.outputs.skip != 'true'
+        run: scripts/smoke-test.sh --frontend "$APP_URL" --api "$APP_URL" --contract "$CONTRACT"
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        if: steps.release.outputs.skip != 'true'
+        with:
+          node-version: 22
+      - name: End-to-end tests (Playwright)
+        if: steps.release.outputs.skip != 'true'
+        working-directory: tests/e2e
+        env:
+          BASE_URL: ${{ steps.url.outputs.url }}
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - name: Upload e2e report
+        if: always() && steps.release.outputs.skip != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report-${{ env.RELEASE }}
+          path: tests/e2e/playwright-report
+          retention-days: 30
+
+      - name: Mark images as tested
+        if: steps.release.outputs.skip != 'true'
+        run: scripts/release.sh mark-tested releases/staging.yaml
+
+      - name: Release report
+        if: always() && steps.release.outputs.skip != 'true'
+        run: |
+          {
+            echo "## Staging release report: \`$RELEASE\`"
+            echo ""
+            echo "| | value |"
+            echo "|---|---|"
+            echo "| result | **${{ job.status }}** |"
+            echo "| URL | ${APP_URL:-n/a} |"
+            echo "| frontend | \`$FE_DIGEST\` |"
+            echo "| backend | \`$BE_DIGEST\` |"
+            echo "| API contract | \`$CONTRACT\` |"
+            echo "| commit | \`$GITHUB_SHA\` |"
+            echo ""
+            if [[ "${{ job.status }}" == "success" ]]; then
+              echo "Promote: open a PR copying releases/staging.yaml to releases/prod.yaml."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

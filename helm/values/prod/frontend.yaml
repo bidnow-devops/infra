@@ -1,0 +1,35 @@
+component: frontend
+
+env:
+  APP_ENV: production
+  API_BASE_URL: /api
+
+probes:
+  startup: { path: /, periodSeconds: 2, failureThreshold: 30 }
+  readiness: { path: /, periodSeconds: 5, failureThreshold: 3 }
+  liveness: { path: /, periodSeconds: 10, failureThreshold: 3 }
+writableDirs: [/tmp, /var/cache/nginx]
+
+ingress:
+  host: example.com
+  path: /
+  groupName: app-prod
+  groupOrder: 20
+  healthcheckPath: /
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+
+networkPolicy:
+  ingressFromCidrs: [10.20.0.0/16]
+
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { memory: 256Mi }

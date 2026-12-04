@@ -1,0 +1,87 @@
+name: pr-checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: eu-central-1
+
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git /repo --config /repo/.gitleaks.toml --redact --verbose --no-banner
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.20.0
+      - name: Helm lint + render every environment (with domain and in no-domain mode)
+        run: |
+          fake=sha256:0000000000000000000000000000000000000000000000000000000000000000
+          common=(--set image.repository=example/repo --set image.digest="$fake"
+                  --set db.host=db.local --set db.secretArn=arn:aws:secretsmanager:x:1:secret:x)
+          for f in helm/values/*/*.yaml; do
+            ns="$(basename "$(dirname "$f")")"
+            echo "::group::$f (domain)"
+            helm lint helm/charts/service -n "$ns" -f "$f" "${common[@]}"
+            helm template t helm/charts/service -n "$ns" -f "$f" "${common[@]}" > /dev/null
+            echo "::endgroup::"
+            echo "::group::$f (no domain: ingress.host=\"\")"
+            helm lint helm/charts/service -n "$ns" -f "$f" "${common[@]}" --set-string ingress.host=
+            out="$(helm template t helm/charts/service -n "$ns" -f "$f" "${common[@]}" --set-string ingress.host=)"
+            grep -q "listen-ports: '\[{\"HTTP\": 80}\]'" <<<"$out" || { echo "::error::$f: no-domain ingress is not HTTP-only"; exit 1; }
+            if grep -qE '^ *(tls|- host):' <<<"$out"; then echo "::error::$f: no-domain ingress has tls/host"; exit 1; fi
+            echo "::endgroup::"
+          done
+      - name: yamllint
+        run: pipx run yamllint -c .yamllint.yaml .
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+      - name: actionlint
+        # Pinned image instead of `curl | bash`: nothing fetched at run time can change what executes.
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
+  release-manifests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - name: Which release files changed?
+        id: changed
+        run: |
+          base="${{ github.event.pull_request.base.sha }}"
+          changed="$(git diff --name-only "$base" HEAD -- releases/)"
+          echo "$changed"
+          echo "staging=$([[ "$changed" == *staging.yaml* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "prod=$([[ "$changed" == *prod.yaml* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Validate staging.yaml
+        if: steps.changed.outputs.staging == 'true'
+        run: scripts/release.sh validate releases/staging.yaml
+      - name: Validate prod.yaml
+        if: steps.changed.outputs.prod == 'true'
+        run: scripts/release.sh validate releases/prod.yaml
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        if: steps.changed.outputs.prod == 'true'
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-terraform-plan
+          aws-region: ${{ env.AWS_REGION }}
+      - name: prod.yaml digests passed staging
+        if: steps.changed.outputs.prod == 'true'
+        run: scripts/release.sh verify-tested releases/prod.yaml

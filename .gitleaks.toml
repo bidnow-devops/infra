@@ -1,0 +1,15 @@
+# gitleaks config: default rules plus project allowlist.
+# Used by CI (pr-checks: secret-scan), `make secrets` and the pre-commit hook.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Not secrets"
+paths = [
+  '''terraform/checkov-env/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)package-lock\.json$''',
+  '''\.terraform\.lock\.hcl$''',
+]
+# The all-zero digest used as a fake image in lint/render.
+regexes = ['''sha256:0{64}''']

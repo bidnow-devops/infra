@@ -1,0 +1,81 @@
+name: staging-release-pr
+
+on:
+  repository_dispatch:
+    types: [staging-release]
+  workflow_dispatch:
+    inputs:
+      component:
+        type: choice
+        options: [frontend, backend]
+      digest:
+        description: Image digest (sha256:...)
+        required: true
+      git_sha:
+        description: App commit (full SHA, for traceability)
+        required: false
+      api_contract_version:
+        description: Backend only, optional. Empty keeps the current value.
+        required: false
+
+# GITHUB_TOKEN is read-only. All writes use a short-lived GitHub App token scoped to
+# this repository with contents + pull-requests write (and nothing else).
+permissions:
+  contents: read
+
+# One queue per component: a newer build of the same component supersedes a queued
+# older one. Frontend and backend runs may overlap; the script handles that with an
+# optimistic lock (--force-with-lease + retry) on the PR branch.
+concurrency:
+  group: staging-release-pr-${{ github.event.client_payload.component || inputs.component }}
+  cancel-in-progress: false
+
+env:
+  COMPONENT: ${{ github.event.client_payload.component || inputs.component }}
+  DIGEST: ${{ github.event.client_payload.digest || inputs.digest }}
+  GIT_SHA: ${{ github.event.client_payload.git_sha || inputs.git_sha }}
+  API_CONTRACT_VERSION: ${{ github.event.client_payload.api_contract_version || inputs.api_contract_version }}
+
+jobs:
+  propose:
+    runs-on: ubuntu-latest
+    # The App private key lives in this environment (not as a repo-wide secret),
+    # so no other workflow or job can read it.
+    environment: release-pr
+    timeout-minutes: 10
+    steps:
+      - name: Validate input
+        run: |
+          [[ "$COMPONENT" =~ ^(frontend|backend)$ ]] || { echo "bad component"; exit 1; }
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "bad digest"; exit 1; }
+          [[ -z "$GIT_SHA" || "$GIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "bad git_sha"; exit 1; }
+
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        id: app-token
+        with:
+          app-id: ${{ vars.RELEASE_PR_APP_ID }}
+          private-key: ${{ secrets.RELEASE_PR_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Checking out with the App token (not GITHUB_TOKEN) matters: pushes and PRs made
+      # with GITHUB_TOKEN do not trigger workflows, so pr-checks would never run.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          fetch-depth: 0
+
+      - name: Commit as the App's bot user
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          user_id="$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+
+      - name: Open or update the staging release PR
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: scripts/staging-release-pr.sh "$COMPONENT" "$DIGEST" "$GIT_SHA" "$API_CONTRACT_VERSION"
