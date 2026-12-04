@@ -12,9 +12,9 @@ variable "subnet_ids" {
   type        = list(string)
 }
 
-variable "allowed_security_group_ids" {
-  description = "Security groups that may connect on 5432 (the EKS cluster security group)."
-  type        = list(string)
+variable "allowed_security_groups" {
+  description = "Security groups that may connect on 5432, as a map of static name => security group id (e.g. { eks_cluster = module.eks.cluster_security_group_id })."
+  type        = map(string)
 }
 
 variable "kms_key_arn" {

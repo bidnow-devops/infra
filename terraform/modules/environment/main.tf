@@ -74,11 +74,11 @@ module "rds" {
   source   = "../rds"
   for_each = var.databases
 
-  identifier                 = "${var.project}-${each.key}"
-  vpc_id                     = module.network.vpc_id
-  subnet_ids                 = module.network.database_subnet_ids
-  allowed_security_group_ids = [module.eks.cluster_security_group_id]
-  kms_key_arn                = aws_kms_key.env.arn
+  identifier              = "${var.project}-${each.key}"
+  vpc_id                  = module.network.vpc_id
+  subnet_ids              = module.network.database_subnet_ids
+  allowed_security_groups = { eks_cluster = module.eks.cluster_security_group_id }
+  kms_key_arn             = aws_kms_key.env.arn
 
   instance_class        = each.value.instance_class
   allocated_storage     = each.value.allocated_storage
