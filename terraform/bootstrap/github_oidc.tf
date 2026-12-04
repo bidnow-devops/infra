@@ -4,7 +4,11 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 locals {
-  infra  = "repo:${var.github_org}/${var.infra_repo}"
+  # GitHub's immutable OIDC subject: "repo:<org>@<org id>/<repo>@<repo id>". The numeric ids mean a
+  # deleted-and-recreated repo (or org) with the same name can never assume these roles.
+  repo_subject = { for name, id in var.github_repo_ids : name => "repo:${var.github_org}@${var.github_org_id}/${name}@${id}" }
+
+  infra  = local.repo_subject[var.infra_repo]
   bucket = aws_s3_bucket.tfstate.arn
 
   nonprod_cluster = "${var.project}-nonprod"
@@ -21,7 +25,7 @@ locals {
       "gha-deploy-nonprod" = [for e in var.nonprod_deploy_environments : "${local.infra}:environment:${e}"]
       "gha-deploy-prod"    = ["${local.infra}:environment:production"]
     },
-    { for repo, _ in var.app_repos : "gha-ecr-push-${repo}" => ["repo:${var.github_org}/${repo}:ref:refs/heads/main"] }
+    { for repo, _ in var.app_repos : "gha-ecr-push-${repo}" => ["${local.repo_subject[repo]}:ref:refs/heads/main"] }
   )
 }
 

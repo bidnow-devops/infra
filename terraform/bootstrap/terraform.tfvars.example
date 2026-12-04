@@ -1,5 +1,14 @@
 github_org = "bidnow-devops"
 
+# GitHub sends the immutable OIDC subject "repo:<org>@<org id>/<repo>@<repo id>", so AWS trusts ids, not just names.
+# Look them up with:  gh api repos/bidnow-devops/<repo> --jq '"\(.owner.id) \(.id)"'
+github_org_id = "363002431"
+github_repo_ids = {
+  infra    = "1477613537"
+  frontend = "1477612325"
+  backend  = "1477612990"
+}
+
 # App repos => the ECR repositories each one may push to.
 # Repo names are case-sensitive: AWS trusts exactly repo:bidnow-devops/<name>:ref:refs/heads/main.
 app_repos = {
