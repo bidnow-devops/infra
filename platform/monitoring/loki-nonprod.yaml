@@ -1,3 +1,0 @@
-loki:
-  limits_config:
-    retention_period: 168h

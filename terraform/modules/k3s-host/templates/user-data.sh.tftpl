@@ -1,0 +1,73 @@
+#!/bin/bash
+# First-boot setup of the ${name} server: k3s, Helm and ECR pull credentials.
+# Rendered by Terraform (templatefile). Log: /var/log/k3s-bootstrap.log
+set -euo pipefail
+exec > >(tee -a /var/log/k3s-bootstrap.log) 2>&1
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+
+echo "==> k3s ${k3s_version}"
+mkdir -p /etc/rancher/k3s
+cat > /etc/rancher/k3s/config.yaml <<'EOF'
+node-name: ${name}
+write-kubeconfig-mode: "0600"   # admin kubeconfig readable by root only
+secrets-encryption: true        # Kubernetes Secrets encrypted at rest
+EOF
+# Install script pinned to the same release tag as the binary it installs.
+curl -fsSL "https://raw.githubusercontent.com/k3s-io/k3s/${k3s_version}/install.sh" -o /tmp/k3s-install.sh
+INSTALL_K3S_VERSION='${k3s_version}' INSTALL_K3S_SKIP_SELINUX_RPM=true INSTALL_K3S_SELINUX_WARN=true \
+  sh /tmp/k3s-install.sh server
+rm -f /tmp/k3s-install.sh
+
+echo "==> helm ${helm_version} (checksum verified)"
+cd /tmp
+curl -fsSLO "https://get.helm.sh/helm-${helm_version}-linux-amd64.tar.gz"
+echo "${helm_sha256}  helm-${helm_version}-linux-amd64.tar.gz" | sha256sum -c -
+tar -xzf "helm-${helm_version}-linux-amd64.tar.gz" linux-amd64/helm
+install -m 0755 linux-amd64/helm /usr/local/bin/helm
+rm -rf linux-amd64 "helm-${helm_version}-linux-amd64.tar.gz"
+
+echo "==> ECR pull credentials (refreshed every 6 h; ECR tokens last 12 h)"
+cat > /usr/local/bin/ecr-pull-secret <<'EOF'
+#!/bin/bash
+# Writes the Secret "ecr-pull" into every app namespace (namespaces labelled "environment").
+set -euo pipefail
+export PATH=/usr/local/bin:/usr/bin:/bin KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+token="$(aws ecr get-login-password --region ${region})"
+for ns in $(kubectl get namespaces -l environment -o jsonpath='{.items[*].metadata.name}'); do
+  kubectl -n "$ns" create secret docker-registry ecr-pull \
+    --docker-server='${registry}' --docker-username=AWS --docker-password="$token" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  echo "ecr-pull refreshed in $ns"
+done
+EOF
+chmod 0700 /usr/local/bin/ecr-pull-secret
+
+cat > /etc/systemd/system/ecr-pull-secret.service <<'EOF'
+[Unit]
+Description=Refresh the ECR image pull secret in app namespaces
+After=k3s.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ecr-pull-secret
+EOF
+cat > /etc/systemd/system/ecr-pull-secret.timer <<'EOF'
+[Unit]
+Description=Refresh the ECR image pull secret every 6 hours
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=6h
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now ecr-pull-secret.timer
+
+echo "==> waiting for the node to be Ready"
+for _ in $(seq 1 60); do
+  if KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl get nodes 2>/dev/null | grep -q ' Ready'; then
+    echo "k3s is ready"; touch /var/lib/k3s-bootstrap-done; exit 0
+  fi
+  sleep 5
+done
+echo "k3s did not become ready in 5 minutes" >&2
+exit 1

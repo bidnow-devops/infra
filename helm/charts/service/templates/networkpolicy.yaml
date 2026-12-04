@@ -1,5 +1,8 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $egress := include "service.egressRules" . | trim }}
+# The namespace already denies all traffic by default (platform/manifests). This opens exactly:
+#   in:  from Traefik (k3s ingress, kube-system) to the app port
+#   out: only what networkPolicy.egress lists (DNS is allowed namespace-wide)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -13,13 +16,12 @@ spec:
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - from:
-        {{- range .Values.networkPolicy.ingressFromCidrs }}
-        - ipBlock:
-            cidr: {{ . }}
-        {{- end }}
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: monitoring
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
       ports:
         - protocol: TCP
           port: {{ .Values.containerPort }}
@@ -29,25 +31,4 @@ spec:
   {{- else }}
   egress: []
   {{- end }}
-{{- if .Values.migrations.enabled }}
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ include "service.name" . }}-migrate
-  labels:
-    {{- include "service.labels" . | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: {{ include "service.name" . }}-migrate
-  policyTypes: ["Ingress", "Egress"]
-  ingress: []
-  {{- if $egress }}
-  egress:
-    {{- $egress | nindent 4 }}
-  {{- else }}
-  egress: []
-  {{- end }}
-{{- end }}
 {{- end }}

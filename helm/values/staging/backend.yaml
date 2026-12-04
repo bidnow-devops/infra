@@ -1,10 +1,12 @@
 component: backend
-replicaCount: 2
+# One replica: orders.json lives on a single ReadWriteOnce volume.
+replicaCount: 1
 
 env:
   PORT: "8080"
   APP_ENV: staging
   LOG_LEVEL: info
+  ORDERS_FILE: /app/data/orders.json
 
 probes:
   startup: { path: /api/healthz, periodSeconds: 2, failureThreshold: 30 }
@@ -12,38 +14,16 @@ probes:
   liveness: { path: /api/healthz, periodSeconds: 10, failureThreshold: 3 }
 
 ingress:
-  host: staging.example.com
   path: /api
-  groupName: app-nonprod
-  groupOrder: 10
-  healthcheckPath: /api/healthz
 
-podDisruptionBudget:
+# orders.json survives restarts and redeploys (k3s local-path volume on the encrypted disk).
+persistence:
   enabled: true
+  mountPath: /app/data
+  size: 1Gi
 
-db:
-  enabled: true
-  name: app
+resources:
+  requests: { cpu: 50m, memory: 96Mi }
+  limits: { memory: 256Mi }
 
-# The coffee API has no database migrations yet. Re-enable with its migrate command when it does.
-migrations:
-  enabled: false
-  command: ["npm", "run", "migrate"]
-
-# The API does not expose /metrics yet; enabling this makes Prometheus alert on a dead target.
-metrics:
-  enabled: false
-  path: /metrics
-
-networkPolicy:
-  ingressFromCidrs: [10.10.0.0/16]
-  egress:
-    - to:
-        - ipBlock: { cidr: 10.10.100.0/24 }
-        - ipBlock: { cidr: 10.10.101.0/24 }
-      ports:
-        - { protocol: TCP, port: 5432 }
-
-# Read-only root filesystem: the API keeps orders.json here (ORDERS_FILE). emptyDir, so it
-# resets when the pod restarts -- move orders to the database for real persistence.
-writableDirs: [/tmp, /app/data]
+writableDirs: [/tmp]

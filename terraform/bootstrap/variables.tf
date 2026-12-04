@@ -48,5 +48,5 @@ variable "app_repos" {
 variable "nonprod_deploy_environments" {
   description = "GitHub Environments (in the infra repo) whose jobs may deploy to the non-prod cluster."
   type        = list(string)
-  default     = ["fe-dev", "be-dev", "staging"]
+  default     = ["dev", "staging"]
 }

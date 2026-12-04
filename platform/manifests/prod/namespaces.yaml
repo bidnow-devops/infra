@@ -14,12 +14,15 @@ metadata:
   namespace: prod
 spec:
   hard:
-    requests.cpu: "6"
-    requests.memory: 12Gi
-    limits.cpu: "16"
-    limits.memory: 24Gi
-    pods: "60"
-    services.loadbalancer: "0"
+    requests.cpu: "1"
+    requests.memory: 1Gi
+    limits.cpu: "4"
+    limits.memory: 1280Mi
+    pods: "12"
+    requests.storage: 2Gi
+    persistentvolumeclaims: "2"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
 ---
 apiVersion: v1
 kind: LimitRange
@@ -30,11 +33,11 @@ spec:
   limits:
     - type: Container
       defaultRequest:
-        cpu: 50m
-        memory: 64Mi
+        cpu: 25m
+        memory: 32Mi
       default:
         cpu: 500m
-        memory: 256Mi
+        memory: 128Mi
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -67,15 +70,22 @@ spec:
         - protocol: TCP
           port: 53
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: deployer
+  namespace: prod
+automountServiceAccountToken: false
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: app-deployers
+  name: deployer
   namespace: prod
 subjects:
-  - kind: Group
-    name: app-deployers
-    apiGroup: rbac.authorization.k8s.io
+  - kind: ServiceAccount
+    name: deployer
+    namespace: prod
 roleRef:
   kind: ClusterRole
   name: app-deployer

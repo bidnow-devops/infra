@@ -1,0 +1,29 @@
+component: backend
+# One replica: orders.json lives on a single ReadWriteOnce volume.
+replicaCount: 1
+
+env:
+  PORT: "8080"
+  APP_ENV: dev
+  LOG_LEVEL: debug
+  ORDERS_FILE: /app/data/orders.json
+
+probes:
+  startup: { path: /api/healthz, periodSeconds: 2, failureThreshold: 30 }
+  readiness: { path: /api/readyz, periodSeconds: 5, failureThreshold: 3 }
+  liveness: { path: /api/healthz, periodSeconds: 10, failureThreshold: 3 }
+
+ingress:
+  path: /api
+
+# orders.json survives restarts and redeploys (k3s local-path volume on the encrypted disk).
+persistence:
+  enabled: true
+  mountPath: /app/data
+  size: 1Gi
+
+resources:
+  requests: { cpu: 50m, memory: 96Mi }
+  limits: { memory: 256Mi }
+
+writableDirs: [/tmp]

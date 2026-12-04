@@ -2,12 +2,7 @@
   image:   {{ include "service.image" . }}
   release: {{ .Values.release | default "n/a" }}
 {{- if .Values.ingress.enabled }}
-{{- if .Values.ingress.host }}
-  url:     https://{{ .Values.ingress.host }}{{ .Values.ingress.path }}
-{{- else }}
-  url:     http://<load balancer hostname>{{ .Values.ingress.path }}  (no domain; may take a few minutes)
-           scripts/app-url.sh {{ .Release.Namespace }} {{ include "service.name" . }}
-{{- end }}
+  url:     http://{{ .Values.ingress.host }}{{ .Values.ingress.path }}
 {{- end }}
 
 Check it:

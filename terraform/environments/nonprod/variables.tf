@@ -6,23 +6,20 @@ variable "project" {
   type = string
 }
 
-variable "domain" {
-  description = "Root domain. Empty = no-domain mode (no ACM certificate, plain HTTP on the ALB hostname)."
+variable "instance_type" {
+  description = "k3s server size. t3.small = 2 vCPU / 2 GiB, free-plan eligible."
   type        = string
-  default     = ""
+  default     = "t3.small"
 }
 
-variable "kubernetes_version" {
+variable "k3s_version" {
   type = string
 }
 
-variable "admin_role_arns" {
-  description = "Human admin roles (e.g. AWSReservedSSO_AdministratorAccess_xxx) with cluster-admin."
-  type        = list(string)
-  default     = []
+variable "helm_version" {
+  type = string
 }
 
-variable "viewer_role_arns" {
-  type    = list(string)
-  default = []
+variable "helm_sha256" {
+  type = string
 }

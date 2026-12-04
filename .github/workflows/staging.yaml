@@ -37,10 +37,6 @@ jobs:
           scripts/release.sh validate releases/staging.yaml
           scripts/release.sh export releases/staging.yaml >> "$GITHUB_ENV"
 
-      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
-        if: steps.release.outputs.skip != 'true'
-        with:
-          version: v3.20.0
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
         if: steps.release.outputs.skip != 'true'
         with:

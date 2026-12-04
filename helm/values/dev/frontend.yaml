@@ -1,0 +1,20 @@
+component: frontend
+replicaCount: 1
+
+env:
+  APP_ENV: dev
+
+probes:
+  startup: { path: /, periodSeconds: 2, failureThreshold: 30 }
+  readiness: { path: /, periodSeconds: 5, failureThreshold: 3 }
+  liveness: { path: /, periodSeconds: 10, failureThreshold: 3 }
+
+# Same host as the backend (set by deploy.sh); the backend's longer /api path wins for API calls.
+ingress:
+  path: /
+
+resources:
+  requests: { cpu: 25m, memory: 32Mi }
+  limits: { memory: 96Mi }
+
+writableDirs: [/tmp, /var/cache/nginx]

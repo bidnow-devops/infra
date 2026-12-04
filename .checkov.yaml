@@ -1,29 +1,48 @@
+# Checks skipped on purpose, each with its reason. Everything else must pass: CI fails on any
+# other finding. Budget target: under $100/month, so paid add-ons are skipped where noted.
 skip-check:
-  - CKV_AWS_38
-  - CKV_AWS_39
-  - CKV_AWS_37
+  # --- k3s servers (terraform/modules/k3s-host) ---
+  # Port 80 open to the internet: that is how users reach the apps. Nothing else is open
+  # (no SSH, no Kubernetes API). With a domain, add TLS and open 443 instead.
+  - CKV_AWS_260
+  # EC2 detailed (1-minute) monitoring costs extra; the free 5-minute metrics are enough here.
+  - CKV_AWS_126
+  # Flow logs of rejected traffic are kept 30 days, not 1 year: they are for spotting probes, not audit.
+  - CKV_AWS_338
+  # One server per stage in the region's first AZ; the AZ list may grow without effect.
+  - CKV_AWS_394
+
+  # --- IAM (bootstrap CI roles, KMS key policies, server role) ---
+  # Terraform apply roles need AdministratorAccess to create anything; guardrails in
+  # terraform/bootstrap/github_oidc.tf deny editing the CI roles, OIDC provider and state bucket.
   - CKV_AWS_274
+  # Statements on "*" that AWS doesn't allow to scope further: KMS key policies (account root),
+  # ecr:GetAuthorizationToken, ssm:GetCommandInvocation, ec2:DescribeInstances, admin apply roles.
   - CKV_AWS_109
   - CKV_AWS_111
   - CKV_AWS_356
-  - CKV_AWS_157
-  - CKV_AWS_293
-  - CKV_AWS_353
-  - CKV_AWS_161     
-  - CKV_AWS_118
-  - CKV_AWS_338
-  - CKV_AWS_158
+
+  # --- S3 buckets (state, CloudTrail) ---
+  # Cross-region replication, access-log buckets and event notifications are paid extras.
+  - CKV_AWS_144
+  - CKV_AWS_18
+  - CKV2_AWS_62
+  # CloudTrail bucket uses SSE-S3 (AES-256, free); the state bucket uses a KMS key.
+  - CKV_AWS_145
+
+  # --- CloudTrail (global) ---
+  # Delivering the trail to CloudWatch Logs / SNS, or encrypting it with a CMK, adds cost.
+  # The trail itself is on, multi-region, with log-file validation.
   - CKV2_AWS_10
   - CKV_AWS_252
   - CKV_AWS_35
-  - CKV_AWS_145
-  - CKV_AWS_18
-  - CKV_AWS_144
-  - CKV2_AWS_62
+
+  # --- Route 53 (only created when a domain is set) ---
+  # DNSSEC and query logging: optional for a public demo zone.
   - CKV2_AWS_38
   - CKV2_AWS_39
-  - CKV2_AWS_71
-  - CKV_AWS_394
+
+  # --- GitHub Actions ---
   # SLSA build-provenance rule (no workflow_dispatch inputs). Our dispatch inputs are deploy
   # parameters, validated in the workflow (component allowlist, sha256 digest regex).
   - CKV_GHA_7

@@ -7,6 +7,10 @@ image:
   digest: ""
   pullPolicy: IfNotPresent
 
+# Created in every app namespace by the server's ecr-pull-secret timer (refreshed every 6 h).
+imagePullSecrets:
+  - name: ecr-pull
+
 replicaCount: 1
 
 containerPort: 8080
@@ -38,12 +42,10 @@ service:
   port: 80
 
 ingress:
-  enabled: true   
-  host: ""
+  enabled: true
+  className: traefik
+  host: ""        # set by deploy.sh: <namespace>.<server-ip>.sslip.io
   path: /
-  groupName: ""
-  groupOrder: 100
-  healthcheckPath: /healthz
 
 autoscaling:
   enabled: false
@@ -57,25 +59,14 @@ podDisruptionBudget:
 
 networkPolicy:
   enabled: true
-  ingressFromCidrs: []
   egress: []
   allowHttpsEgress: false
 
-metrics:
+persistence:
   enabled: false
-  path: /metrics
-
-db:
-  enabled: false
-  host: ""
-  port: 5432
-  name: app
-  secretArn: ""
-
-migrations:
-  enabled: false
-  command: []
-  activeDeadlineSeconds: 600
+  mountPath: /data
+  size: 1Gi
+  storageClassName: local-path   # built into k3s
 
 writableDirs:
   - /tmp

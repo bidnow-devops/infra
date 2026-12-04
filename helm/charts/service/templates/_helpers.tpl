@@ -9,7 +9,7 @@ app.kubernetes.io/part-of: app
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- with .Values.release }}
-app.example.com/release: {{ . | quote }}
+app.kubernetes.io/version: {{ . | quote }}
 {{- end }}
 {{- end -}}
 
@@ -27,9 +27,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- printf "%s@%s" $repo $digest -}}
 {{- end -}}
 
-{{- define "service.dbSecretName" -}}
-{{- printf "%s-db" (include "service.name" .) -}}
-{{- end -}}
 
 {{- define "service.podSecurityContext" -}}
 runAsNonRoot: true
@@ -51,26 +48,6 @@ capabilities:
 {{- range $k, $v := .Values.env }}
 - name: {{ $k }}
   value: {{ $v | quote }}
-{{- end }}
-{{- if .Values.db.enabled }}
-- name: DB_HOST
-  value: {{ required "db.host is required when db.enabled" .Values.db.host | quote }}
-- name: DB_PORT
-  value: {{ .Values.db.port | quote }}
-- name: DB_NAME
-  value: {{ .Values.db.name | quote }}
-- name: DB_SSLMODE
-  value: "require"
-- name: DB_USER
-  valueFrom:
-    secretKeyRef:
-      name: {{ include "service.dbSecretName" . }}
-      key: username
-- name: DB_PASSWORD
-  valueFrom:
-    secretKeyRef:
-      name: {{ include "service.dbSecretName" . }}
-      key: password
 {{- end }}
 {{- end -}}
 

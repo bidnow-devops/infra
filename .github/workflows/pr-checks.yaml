@@ -28,28 +28,25 @@ jobs:
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
         with:
           version: v3.20.0
-      - name: Helm lint + render every environment (with domain and in no-domain mode)
+      - name: Helm lint + render every environment
         run: |
           fake=sha256:0000000000000000000000000000000000000000000000000000000000000000
-          common=(--set image.repository=example/repo --set image.digest="$fake"
-                  --set db.host=db.local --set db.secretArn=arn:aws:secretsmanager:x:1:secret:x)
           for f in helm/values/*/*.yaml; do
             ns="$(basename "$(dirname "$f")")"
-            echo "::group::$f (domain)"
-            helm lint helm/charts/service -n "$ns" -f "$f" "${common[@]}"
-            helm template t helm/charts/service -n "$ns" -f "$f" "${common[@]}" > /dev/null
-            echo "::endgroup::"
-            echo "::group::$f (no domain: ingress.host=\"\")"
-            helm lint helm/charts/service -n "$ns" -f "$f" "${common[@]}" --set-string ingress.host=
-            out="$(helm template t helm/charts/service -n "$ns" -f "$f" "${common[@]}" --set-string ingress.host=)"
-            grep -q "listen-ports: '\[{\"HTTP\": 80}\]'" <<<"$out" || { echo "::error::$f: no-domain ingress is not HTTP-only"; exit 1; }
-            if grep -qE '^ *(tls|- host):' <<<"$out"; then echo "::error::$f: no-domain ingress has tls/host"; exit 1; fi
+            echo "::group::$f"
+            args=(-n "$ns" -f "$f" --set image.repository=example/repo --set image.digest="$fake"
+                  --set-string ingress.host="$ns.1-2-3-4.sslip.io")
+            helm lint helm/charts/service "${args[@]}"
+            out="$(helm template t helm/charts/service "${args[@]}")"
+            grep -q 'ingressClassName: traefik' <<<"$out" || { echo "::error::$f: ingress is not on traefik"; exit 1; }
+            grep -q 'name: ecr-pull' <<<"$out" || { echo "::error::$f: no ECR image pull secret"; exit 1; }
+            grep -q 'readOnlyRootFilesystem: true' <<<"$out" || { echo "::error::$f: root filesystem not read-only"; exit 1; }
             echo "::endgroup::"
           done
       - name: yamllint
         run: pipx run yamllint -c .yamllint.yaml .
       - name: shellcheck
-        run: shellcheck scripts/*.sh
+        run: shellcheck -x scripts/*.sh scripts/host/*.sh
       - name: actionlint
         # Pinned image instead of `curl | bash`: nothing fetched at run time can change what executes.
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color

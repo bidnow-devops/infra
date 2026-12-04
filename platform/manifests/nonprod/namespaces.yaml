@@ -1,9 +1,9 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: fe-dev
+  name: dev
   labels:
-    environment: fe-dev
+    environment: dev
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/warn: restricted
 ---
@@ -11,36 +11,39 @@ apiVersion: v1
 kind: ResourceQuota
 metadata:
   name: quota
-  namespace: fe-dev
+  namespace: dev
 spec:
   hard:
-    requests.cpu: "1"
-    requests.memory: 2Gi
-    limits.cpu: "4"
-    limits.memory: 4Gi
-    pods: "20"
-    services.loadbalancer: "0"
+    requests.cpu: "500m"
+    requests.memory: 512Mi
+    limits.cpu: "3"
+    limits.memory: 768Mi
+    pods: "10"
+    requests.storage: 2Gi
+    persistentvolumeclaims: "2"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
 ---
 apiVersion: v1
 kind: LimitRange
 metadata:
   name: defaults
-  namespace: fe-dev
+  namespace: dev
 spec:
   limits:
     - type: Container
       defaultRequest:
-        cpu: 50m
-        memory: 64Mi
+        cpu: 25m
+        memory: 32Mi
       default:
         cpu: 500m
-        memory: 256Mi
+        memory: 128Mi
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny-all
-  namespace: fe-dev
+  namespace: dev
 spec:
   podSelector: {}
   policyTypes: ["Ingress", "Egress"]
@@ -49,7 +52,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-dns
-  namespace: fe-dev
+  namespace: dev
 spec:
   podSelector: {}
   policyTypes: ["Egress"]
@@ -67,98 +70,22 @@ spec:
         - protocol: TCP
           port: 53
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: app-deployers
-  namespace: fe-dev
-subjects:
-  - kind: Group
-    name: app-deployers
-    apiGroup: rbac.authorization.k8s.io
-roleRef:
-  kind: ClusterRole
-  name: app-deployer
-  apiGroup: rbac.authorization.k8s.io
----
 apiVersion: v1
-kind: Namespace
+kind: ServiceAccount
 metadata:
-  name: be-dev
-  labels:
-    environment: be-dev
-    pod-security.kubernetes.io/enforce: restricted
-    pod-security.kubernetes.io/warn: restricted
----
-apiVersion: v1
-kind: ResourceQuota
-metadata:
-  name: quota
-  namespace: be-dev
-spec:
-  hard:
-    requests.cpu: "1"
-    requests.memory: 2Gi
-    limits.cpu: "4"
-    limits.memory: 4Gi
-    pods: "20"
-    services.loadbalancer: "0"
----
-apiVersion: v1
-kind: LimitRange
-metadata:
-  name: defaults
-  namespace: be-dev
-spec:
-  limits:
-    - type: Container
-      defaultRequest:
-        cpu: 50m
-        memory: 64Mi
-      default:
-        cpu: 500m
-        memory: 256Mi
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: default-deny-all
-  namespace: be-dev
-spec:
-  podSelector: {}
-  policyTypes: ["Ingress", "Egress"]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-dns
-  namespace: be-dev
-spec:
-  podSelector: {}
-  policyTypes: ["Egress"]
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+  name: deployer
+  namespace: dev
+automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: app-deployers
-  namespace: be-dev
+  name: deployer
+  namespace: dev
 subjects:
-  - kind: Group
-    name: app-deployers
-    apiGroup: rbac.authorization.k8s.io
+  - kind: ServiceAccount
+    name: deployer
+    namespace: dev
 roleRef:
   kind: ClusterRole
   name: app-deployer
@@ -180,12 +107,15 @@ metadata:
   namespace: staging
 spec:
   hard:
-    requests.cpu: "2"
-    requests.memory: 4Gi
-    limits.cpu: "8"
-    limits.memory: 8Gi
-    pods: "30"
-    services.loadbalancer: "0"
+    requests.cpu: "500m"
+    requests.memory: 512Mi
+    limits.cpu: "3"
+    limits.memory: 768Mi
+    pods: "10"
+    requests.storage: 2Gi
+    persistentvolumeclaims: "2"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
 ---
 apiVersion: v1
 kind: LimitRange
@@ -196,11 +126,11 @@ spec:
   limits:
     - type: Container
       defaultRequest:
-        cpu: 50m
-        memory: 64Mi
+        cpu: 25m
+        memory: 32Mi
       default:
         cpu: 500m
-        memory: 256Mi
+        memory: 128Mi
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -233,15 +163,22 @@ spec:
         - protocol: TCP
           port: 53
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: deployer
+  namespace: staging
+automountServiceAccountToken: false
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: app-deployers
+  name: deployer
   namespace: staging
 subjects:
-  - kind: Group
-    name: app-deployers
-    apiGroup: rbac.authorization.k8s.io
+  - kind: ServiceAccount
+    name: deployer
+    namespace: staging
 roleRef:
   kind: ClusterRole
   name: app-deployer

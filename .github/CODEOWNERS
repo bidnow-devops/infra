@@ -8,5 +8,4 @@
 /releases/staging.yaml    @bidnow-devops/developers @bidnow-devops/platform-team
 /releases/prod.yaml       @bidnow-devops/release-approvers
 
-/helm/values/fe-dev/      @bidnow-devops/frontend-team @bidnow-devops/platform-team
-/helm/values/be-dev/      @bidnow-devops/backend-team @bidnow-devops/platform-team
+/helm/values/dev/         @bidnow-devops/frontend-team @bidnow-devops/backend-team @bidnow-devops/platform-team

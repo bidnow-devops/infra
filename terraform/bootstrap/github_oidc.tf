@@ -11,9 +11,6 @@ locals {
   infra  = local.repo_subject[var.infra_repo]
   bucket = aws_s3_bucket.tfstate.arn
 
-  nonprod_cluster = "${var.project}-nonprod"
-  prod_cluster    = "${var.project}-prod"
-
   ci_roles = merge(
     {
       "gha-terraform-plan" = ["${local.infra}:pull_request"]
@@ -173,55 +170,60 @@ locals {
   ecr_repo_arns = [for r in distinct(flatten(values(var.app_repos))) : "arn:aws:ecr:${var.region}:${local.account_id}:repository/${r}"]
 }
 
-data "aws_iam_policy_document" "deploy_nonprod" {
-  statement {
-    sid       = "FindCluster"
-    actions   = ["eks:DescribeCluster"]
-    resources = ["arn:aws:eks:${var.region}:${local.account_id}:cluster/${local.nonprod_cluster}"]
-  }
-  statement {
-    sid       = "ReadAndTagImages"
-    actions   = ["ecr:DescribeImages", "ecr:BatchGetImage", "ecr:PutImage"]
-    resources = local.ecr_repo_arns
-  }
-  statement {
-    sid     = "FindDatabase"
-    actions = ["rds:DescribeDBInstances"]
-    resources = [
-      "arn:aws:rds:${var.region}:${local.account_id}:db:${var.project}-be-dev",
-      "arn:aws:rds:${var.region}:${local.account_id}:db:${var.project}-staging",
-    ]
-  }
-}
+# Deploy roles reach the k3s servers only through SSM Run Command (no SSH, no Kubernetes API from
+# the internet), and only the server of their own stage: the instance's Environment tag must match.
+data "aws_iam_policy_document" "deploy" {
+  for_each = toset(["nonprod", "prod"])
 
-data "aws_iam_policy_document" "deploy_prod" {
   statement {
-    sid       = "FindCluster"
-    actions   = ["eks:DescribeCluster"]
-    resources = ["arn:aws:eks:${var.region}:${local.account_id}:cluster/${local.prod_cluster}"]
+    sid       = "RunCommandOnOwnStageServerOnly"
+    actions   = ["ssm:SendCommand"]
+    resources = ["arn:aws:ec2:${var.region}:${local.account_id}:instance/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "ssm:resourceTag/Environment"
+      values   = [each.key]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "ssm:resourceTag/Role"
+      values   = ["k3s"]
+    }
   }
   statement {
-    sid       = "VerifyImagesWereTested"
-    actions   = ["ecr:DescribeImages"]
+    sid       = "WithTheShellDocumentOnly"
+    actions   = ["ssm:SendCommand"]
+    resources = ["arn:aws:ssm:${var.region}::document/AWS-RunShellScript"]
+  }
+  statement {
+    sid       = "ReadCommandResults"
+    actions   = ["ssm:GetCommandInvocation", "ssm:ListCommandInvocations"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "FindServer"
+    actions   = ["ec2:DescribeInstances"]
+    resources = ["*"]
+  }
+  # nonprod: read images and tag them tested-<release> after staging passes.
+  # prod: may only check that tag (it can't mark anything as tested).
+  statement {
+    sid       = each.key == "nonprod" ? "ReadAndTagImages" : "VerifyImagesWereTested"
+    actions   = each.key == "nonprod" ? ["ecr:DescribeImages", "ecr:BatchGetImage", "ecr:PutImage"] : ["ecr:DescribeImages"]
     resources = local.ecr_repo_arns
-  }
-  statement {
-    sid       = "FindDatabase"
-    actions   = ["rds:DescribeDBInstances"]
-    resources = ["arn:aws:rds:${var.region}:${local.account_id}:db:${var.project}-prod"]
   }
 }
 
 resource "aws_iam_role_policy" "deploy_nonprod" {
   name   = "deploy"
   role   = aws_iam_role.ci["gha-deploy-nonprod"].id
-  policy = data.aws_iam_policy_document.deploy_nonprod.json
+  policy = data.aws_iam_policy_document.deploy["nonprod"].json
 }
 
 resource "aws_iam_role_policy" "deploy_prod" {
   name   = "deploy"
   role   = aws_iam_role.ci["gha-deploy-prod"].id
-  policy = data.aws_iam_policy_document.deploy_prod.json
+  policy = data.aws_iam_policy_document.deploy["prod"].json
 }
 
 data "aws_iam_policy_document" "ecr_push" {

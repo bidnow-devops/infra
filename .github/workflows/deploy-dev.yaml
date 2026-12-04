@@ -33,7 +33,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     environment:
-      name: ${{ (github.event.client_payload.component || inputs.component) == 'frontend' && 'fe-dev' || 'be-dev' }}
+      name: dev
       url: ${{ steps.url.outputs.url }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -41,10 +41,7 @@ jobs:
         run: |
           [[ "$COMPONENT" =~ ^(frontend|backend)$ ]] || { echo "bad component"; exit 1; }
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "bad digest"; exit 1; }
-          if [[ "$COMPONENT" == "frontend" ]]; then echo "NAMESPACE=fe-dev" >> "$GITHUB_ENV"; else echo "NAMESPACE=be-dev" >> "$GITHUB_ENV"; fi
-      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
-        with:
-          version: v3.20.0
+          echo "NAMESPACE=dev" >> "$GITHUB_ENV"
       - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
         with:
           role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-deploy-nonprod

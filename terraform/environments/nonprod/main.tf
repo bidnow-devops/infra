@@ -29,63 +29,19 @@ provider "aws" {
   }
 }
 
-data "aws_caller_identity" "current" {}
+# One k3s server that runs the dev and staging namespaces.
+module "host" {
+  source = "../../modules/k3s-host"
 
-locals {
-  account_id = data.aws_caller_identity.current.account_id
-}
+  project       = var.project
+  stage         = "nonprod"
+  region        = var.region
+  vpc_cidr      = "10.10.0.0/16"
+  instance_type = var.instance_type
 
-module "environment" {
-  source = "../../modules/environment"
+  k3s_version  = var.k3s_version
+  helm_version = var.helm_version
+  helm_sha256  = var.helm_sha256
 
-  project     = var.project
-  environment = "nonprod"
-  region      = var.region
-  domain      = var.domain
-
-  # No domain = no certificate (plain HTTP on the load balancer hostname).
-  certificate_domains = var.domain == "" ? [] : [
-    "dev.${var.domain}",
-    "*.dev.${var.domain}",
-    "staging.${var.domain}",
-  ]
-
-  vpc_cidr                   = "10.10.0.0/16"
-  az_count                   = 2
-  single_nat_gateway         = true
-  enable_interface_endpoints = false
-
-  kubernetes_version = var.kubernetes_version
-
-  node_groups = {
-    general = {
-      instance_types = ["t3.large", "t3a.large", "m5.large"]
-      capacity_type  = "SPOT"
-      min_size       = 2
-      max_size       = 4
-      desired_size   = 3
-    }
-  }
-
-  databases = {
-    "be-dev" = {
-      instance_class        = "db.t4g.micro"
-      multi_az              = false
-      backup_retention_days = 1
-      deletion_protection   = false
-      final_snapshot        = false
-    }
-    "staging" = {
-      instance_class        = "db.t4g.small"
-      multi_az              = false
-      backup_retention_days = 3
-      deletion_protection   = true
-      final_snapshot        = true
-    }
-  }
-
-  admin_role_arns   = var.admin_role_arns
-  viewer_role_arns  = var.viewer_role_arns
-  platform_role_arn = "arn:aws:iam::${local.account_id}:role/gha-terraform-nonprod"
-  deploy_role_arn   = "arn:aws:iam::${local.account_id}:role/gha-deploy-nonprod"
+  ecr_repository_names = ["${var.project}-frontend", "${var.project}-backend"]
 }

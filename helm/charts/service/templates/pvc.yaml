@@ -1,0 +1,19 @@
+{{- if .Values.persistence.enabled }}
+# Data that must survive pod restarts and redeploys (the backend's orders.json).
+# k3s's local-path storage keeps it on the server's encrypted disk. "keep" means
+# `helm uninstall` leaves the data in place.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "service.name" . }}-data
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ .Values.persistence.storageClassName }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}
+{{- end }}

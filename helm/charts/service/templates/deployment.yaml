@@ -27,6 +27,10 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "service.name" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       automountServiceAccountToken: false
       securityContext:
         {{- include "service.podSecurityContext" . | nindent 8 }}
@@ -85,10 +89,19 @@ spec:
             - name: writable-{{ $i }}
               mountPath: {{ $dir }}
             {{- end }}
+            {{- if .Values.persistence.enabled }}
+            - name: data
+              mountPath: {{ .Values.persistence.mountPath }}
+            {{- end }}
       volumes:
         {{- range $i, $dir := .Values.writableDirs }}
         - name: writable-{{ $i }}
           emptyDir: {}
+        {{- end }}
+        {{- if .Values.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "service.name" . }}-data
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

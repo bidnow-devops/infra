@@ -1,49 +1,21 @@
 {{- if .Values.ingress.enabled }}
 {{- /*
-  ingress.host set   -> HTTPS 443 + HTTP->HTTPS redirect on the shared ALB group (ACM cert found by host).
-  ingress.host empty -> "no-domain mode": HTTP 80 only, no TLS, no host rule, and one ALB per
-                        namespace (group "<groupName>-<namespace>") so path "/" in different
-                        namespaces never clashes. Reach it on the ALB's AWS hostname.
+  Served by Traefik, the ingress controller built into k3s, on port 80 of the server.
+  ingress.host is set at deploy time to "<namespace>.<server-ip>.sslip.io" (free wildcard DNS),
+  so dev, staging and prod each get their own address. Frontend (path /) and backend (path /api)
+  share the host; Traefik routes the longer path first.
 */}}
-{{- $groupName := required "ingress.groupName is required" .Values.ingress.groupName }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ include "service.name" . }}
   labels:
     {{- include "service.labels" . | nindent 4 }}
-  annotations:
-    {{- if .Values.ingress.host }}
-    alb.ingress.kubernetes.io/group.name: {{ $groupName | quote }}
-    {{- else }}
-    alb.ingress.kubernetes.io/group.name: {{ printf "%s-%s" $groupName .Release.Namespace | quote }}
-    {{- end }}
-    alb.ingress.kubernetes.io/scheme: internet-facing
-    alb.ingress.kubernetes.io/target-type: ip
-    {{- if .Values.ingress.host }}
-    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
-    alb.ingress.kubernetes.io/ssl-redirect: "443"
-    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
-    {{- else }}
-    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}]'
-    {{- end }}
-    alb.ingress.kubernetes.io/group.order: {{ .Values.ingress.groupOrder | quote }}
-    alb.ingress.kubernetes.io/healthcheck-path: {{ .Values.ingress.healthcheckPath | quote }}
-    alb.ingress.kubernetes.io/success-codes: "200"
 spec:
-  ingressClassName: alb
-  {{- if .Values.ingress.host }}
-  tls:
-    - hosts:
-        - {{ .Values.ingress.host | quote }}
-  {{- end }}
+  ingressClassName: {{ .Values.ingress.className }}
   rules:
-    {{- if .Values.ingress.host }}
-    - host: {{ .Values.ingress.host | quote }}
+    - host: {{ required "ingress.host is required (set by deploy.sh)" .Values.ingress.host | quote }}
       http:
-    {{- else }}
-    - http:
-    {{- end }}
         paths:
           - path: {{ .Values.ingress.path }}
             pathType: Prefix
