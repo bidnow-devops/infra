@@ -1,8 +1,8 @@
-release: ""
-api_contract_version: ""
+release: "20261204-2317-fe256ff3f40afb-be1cfd72b9cda2"
+api_contract_version: "1.0"
 frontend:
-  digest: ""
-  git_sha: ""
+  digest: "sha256:256ff3f40afb68d397e0a409e31b7b818c623e13352c64616762906198a9baee"
+  git_sha: "83e1190cd39b4574090ec2d78dbe2b4db2e885db"
 backend:
-  digest: ""
-  git_sha: ""
+  digest: "sha256:1cfd72b9cda2d5fb0cd2279c810cf0d6a0421f475bd4e5c617821805d4ec8792"
+  git_sha: "a69585ea3401335d278ba70eee3f7560039cdfd5"
