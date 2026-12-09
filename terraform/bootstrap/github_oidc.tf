@@ -69,8 +69,16 @@ data "aws_iam_policy_document" "plan_extra" {
   statement {
     sid       = "NeverReadSecretValues"
     effect    = "Deny"
-    actions   = ["secretsmanager:GetSecretValue", "ssm:GetParameter*"]
+    actions   = ["secretsmanager:GetSecretValue"]
     resources = ["*"]
+  }
+  # Deny reading this account's SSM parameters (they can hold secrets), except AWS's own public
+  # catalog under /aws/service/ (e.g. the latest Amazon Linux AMI id), which plans need to look up.
+  statement {
+    sid           = "NeverReadOwnParameters"
+    effect        = "Deny"
+    actions       = ["ssm:GetParameter*"]
+    not_resources = ["arn:aws:ssm:*::parameter/aws/service/*"]
   }
 }
 
