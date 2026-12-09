@@ -17,11 +17,16 @@ imds() {
   curl -fsS -H "X-aws-ec2-metadata-token: $token" "http://169.254.169.254/latest/meta-data/$1"
 }
 
-# Public host name of a namespace on this server.
+# Public host name of a namespace on this server: the domain, else the load balancer in front of
+# this stage (instance tag PublicHost, set by Terraform), else <ns>.<this server's ip>.sslip.io.
 host_of() {
-  local ns="$1" ip
+  local ns="$1" ip lb
   if [[ -n "${DOMAIN:-}" ]]; then
     [[ "$ns" == prod ]] && echo "$DOMAIN" || echo "$ns.$DOMAIN"
+    return
+  fi
+  if lb="$(imds tags/instance/PublicHost 2>/dev/null)" && [[ -n "$lb" ]]; then
+    echo "$lb"
     return
   fi
   ip="$(imds public-ipv4)"

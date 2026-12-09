@@ -6,6 +6,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.0"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.7"
+    }
   }
 
   backend "s3" {
@@ -29,7 +33,23 @@ provider "aws" {
   }
 }
 
-# One k3s server that runs the prod namespace.
+# Route 53 health-check metrics (and so the uptime alarm) exist only in us-east-1.
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+
+  default_tags {
+    tags = {
+      Project     = var.project
+      ManagedBy   = "terraform"
+      Stack       = "prod"
+      Environment = "prod"
+    }
+  }
+}
+
+# Two k3s servers in two AZs behind a load balancer run the prod namespace: either server (or AZ)
+# can fail without an outage. Orders are in Postgres on RDS, shared by both.
 module "host" {
   source = "../../modules/k3s-host"
 
@@ -44,4 +64,18 @@ module "host" {
   helm_sha256  = var.helm_sha256
 
   ecr_repository_names = ["${var.project}-frontend", "${var.project}-backend"]
+
+  # High availability
+  server_count  = var.server_count
+  load_balancer = true
+
+  database               = true # small Postgres on RDS, shared by both servers
+  protect_data           = true
+  health_check_namespace = "prod"
+  alert_email            = var.alert_email
+
+  providers = {
+    aws           = aws
+    aws.us_east_1 = aws.us_east_1
+  }
 }

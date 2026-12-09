@@ -93,6 +93,11 @@ spec:
             - name: data
               mountPath: {{ .Values.persistence.mountPath }}
             {{- end }}
+            {{- if .Values.database.secretName }}
+            - name: database
+              mountPath: {{ .Values.database.mountPath }}
+              readOnly: true
+            {{- end }}
       volumes:
         {{- range $i, $dir := .Values.writableDirs }}
         - name: writable-{{ $i }}
@@ -102,6 +107,15 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ include "service.name" . }}-data
+        {{- end }}
+        {{- with .Values.database.secretName }}
+        - name: database
+          secret:
+            secretName: {{ . }}
+            defaultMode: 0440
+            # The pod still starts if the Secret isn't there yet; /api/readyz then says 503
+            # until the server writes it.
+            optional: true
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

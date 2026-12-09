@@ -49,6 +49,10 @@ capabilities:
 - name: {{ $k }}
   value: {{ $v | quote }}
 {{- end }}
+{{- if .Values.database.secretName }}
+- name: DB_CONFIG_DIR
+  value: {{ .Values.database.mountPath | quote }}
+{{- end }}
 {{- end -}}
 
 {{- define "service.egressRules" -}}
