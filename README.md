@@ -3,7 +3,10 @@
 Infrastructure, platform and delivery for the Coffee Corner frontend + backend on AWS,
 built to run **three environments for under $100/month** without giving up the security model.
 
-- **Three environments.** `dev` and `staging` run on the non-prod server, `prod` on its own server.
+- **Three environments.** `dev` and `staging` run on the non-prod server, `prod` on two servers in
+  two AZs behind a load balancer, with Postgres on RDS: either prod server can fail without an outage.
+- **Self-healing.** Servers recover from hardware faults and reboot when hung (CloudWatch alarms),
+  disks are snapshotted daily, and an outside uptime check emails you when the app is down.
 - **Lightweight Kubernetes.** Each server is one small EC2 (t3.small) running [k3s](https://k3s.io).
   Same Helm chart, namespaces, Pod Security, NetworkPolicies and quotas as a big cluster.
 - **Images are built once and promoted by digest.** `releases/*.yaml` decide what runs in staging and prod.
@@ -23,14 +26,19 @@ built to run **three environments for under $100/month** without giving up the s
 
 | Item | Monthly |
 |---|---|
-| 2 × t3.small (non-prod, prod), CPU credits in "standard" mode | ~$35 |
-| 2 × Elastic IP | ~$7 |
-| 2 × 20 GB gp3 encrypted disks | ~$4 |
-| 3 KMS keys, ECR storage, S3, CloudTrail, flow logs | ~$4 |
-| **Total** | **~$50** |
+| 3 × t3.small (non-prod; prod × 2), CPU credits in "standard" mode | ~$52 |
+| 3 × Elastic IP | ~$11 |
+| 3 × 20 GB gp3 encrypted disks + daily snapshots | ~$7 |
+| Application Load Balancer (prod) | ~$18 |
+| RDS Postgres db.t4g.micro single-AZ, 20 GB, 7-day backups (prod) | ~$15 |
+| KMS keys, Secrets Manager, ECR storage, S3, CloudTrail, flow logs | ~$5 |
+| Route 53 health checks, CloudWatch alarms, SNS | ~$2 |
+| **Total** | **~$110** |
 
-A $100 budget alert (`terraform/global`) emails you at 80% actual and 100% forecast.
-No EKS ($73/cluster), no NAT gateways (~$35 each), no load balancers, no RDS.
+A $100 budget alert (`terraform/global`) emails you at 80% actual and 100% forecast: with prod's
+high availability it will fire. Raise `monthly_budget_usd` there if that's the price you want.
+No EKS ($73/cluster), no NAT gateways (~$35 each). Cheaper prod: `server_count = 1` and no load
+balancer drops ~$37 but brings back short outages on server failure.
 
 ---
 
@@ -40,7 +48,8 @@ No EKS ($73/cluster), no NAT gateways (~$35 each), no load balancers, no RDS.
 terraform/
   bootstrap/        ONE-TIME, by a human: state bucket, GitHub OIDC, CI roles
   global/           account-wide: ECR, CloudTrail, $100 budget, EBS encryption by default
-  modules/k3s-host/ VPC (public subnet, no NAT), firewall, KMS key, instance role, EC2 + k3s
+  modules/k3s-host/ VPC (public subnets, no NAT), firewall, KMS key, instance role, EC2 + k3s,
+                    load balancer, RDS Postgres, snapshots, alarms
   environments/
     nonprod/        server for dev + staging   (10.10.0.0/16)
     prod/           server for prod            (10.20.0.0/16, not peered)
@@ -92,9 +101,10 @@ frontend. Print one with `scripts/app-url.sh staging`.
 | Audit | CloudTrail (all regions, log validation), VPC flow logs of rejected traffic |
 
 **Honest limits of the cheap setup:**
-- `dev` and `staging` share one server, separated by namespaces, NetworkPolicies and quotas. Prod is on its own server and VPC.
+- `dev` and `staging` share one server, separated by namespaces, NetworkPolicies and quotas. Prod is on its own servers and VPC.
 - SSM Run Command executes as root on the server, so the IAM deploy role is the real boundary (scoped per stage, prod behind approval). The `deployer` ServiceAccount limits what a deploy *script* does, not what root could do.
-- One server per stage means no high availability: a server reboot is a short outage. Fine for this project; for real traffic, add a second node or move to managed Kubernetes.
+- Prod is highly available at the server level: two independent single-node k3s clusters in two AZs behind an ALB, each running the same release (deploys go to one, then the other). Non-prod is one self-healing server: a reboot there is a short outage.
+- Prod's RDS database is single-AZ to save ~$15/month: an AZ outage there makes orders unavailable until AWS recovers it (backups prevent data loss). `multi_az = true` in `database.tf` fixes that.
 - HTTP only without a domain. With a domain, add TLS (k3s Traefik + cert-manager) and open 443 instead of 80.
 
 ---

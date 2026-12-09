@@ -14,8 +14,12 @@ metadata:
 spec:
   ingressClassName: {{ .Values.ingress.className }}
   rules:
+    {{- if .Values.ingress.anyHost }}
+    - http:
+    {{- else }}
     - host: {{ required "ingress.host is required (set by deploy.sh)" .Values.ingress.host | quote }}
       http:
+    {{- end }}
         paths:
           - path: {{ .Values.ingress.path }}
             pathType: Prefix

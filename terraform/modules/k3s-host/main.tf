@@ -1,6 +1,7 @@
-# One small EC2 server running k3s (lightweight Kubernetes) for one stage.
+# Small EC2 servers running k3s (lightweight Kubernetes) for one stage.
 #
 #   Internet --80--> [ security group: only port 80 in ] --> Traefik (k3s ingress) --> app pods
+#   (with load_balancer: Internet --80--> ALB --> every server; servers accept port 80 from the ALB only)
 #   GitHub Actions --OIDC--> AWS role --SSM Run Command--> this server (no SSH, no open admin port)
 #
 # The server lives in a public subnet so it needs no NAT gateway (~$35/month saved). Nothing but
@@ -10,6 +11,16 @@ locals {
   name = "${var.project}-${var.stage}-k3s"
   # Any IP resolves through the free wildcard DNS sslip.io: dev.1-2-3-4.sslip.io -> 1.2.3.4
   registry = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.region}.amazonaws.com"
+
+  # High availability: every server is a complete, independent single-node k3s cluster running
+  # the same release (deploys go to each in turn). The ALB sends traffic only to servers whose
+  # app answers /api/readyz, so one server (or one AZ) can fail without an outage. Orders live
+  # in Postgres on RDS (database.tf), shared by all servers. Server 0 keeps its name and address.
+  server_names = [for i in range(var.server_count) : i == 0 ? local.name : "${local.name}-${i + 1}"]
+  # The ALB and RDS need subnets in two AZs even if there is only one server.
+  subnet_count = max(var.server_count, var.load_balancer || var.database ? 2 : 1)
+  # Servers carrying this tag get daily disk snapshots (backups.tf). Unique per stage.
+  backup_tag = "${local.name}-daily"
 }
 
 data "aws_caller_identity" "current" {}
@@ -42,12 +53,19 @@ resource "aws_internet_gateway" "this" {
   tags   = { Name = local.name }
 }
 
+# One public subnet per AZ in use (server i goes into subnet i). The first keeps its address.
 resource "aws_subnet" "public" {
+  count                   = local.subnet_count
   vpc_id                  = aws_vpc.this.id
-  cidr_block              = cidrsubnet(var.vpc_cidr, 8, 0)
-  availability_zone       = data.aws_availability_zones.available.names[0]
-  map_public_ip_on_launch = false # the server gets a fixed Elastic IP instead
-  tags                    = { Name = "${local.name}-public" }
+  cidr_block              = cidrsubnet(var.vpc_cidr, 8, count.index)
+  availability_zone       = data.aws_availability_zones.available.names[count.index]
+  map_public_ip_on_launch = false # each server gets a fixed Elastic IP instead
+  tags                    = { Name = count.index == 0 ? "${local.name}-public" : "${local.name}-public-${count.index + 1}" }
+}
+
+moved {
+  from = aws_subnet.public
+  to   = aws_subnet.public[0]
 }
 
 resource "aws_route_table" "public" {
@@ -62,8 +80,14 @@ resource "aws_route" "internet" {
 }
 
 resource "aws_route_table_association" "public" {
-  subnet_id      = aws_subnet.public.id
+  count          = local.subnet_count
+  subnet_id      = aws_subnet.public[count.index].id
   route_table_id = aws_route_table.public.id
+}
+
+moved {
+  from = aws_route_table_association.public
+  to   = aws_route_table_association.public[0]
 }
 
 # Flow logs of REJECTED traffic only: shows who probes the server, at near-zero log volume.
@@ -136,6 +160,17 @@ data "aws_iam_policy_document" "key" {
       values   = ["arn:aws:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/vpc/${local.name}/*"]
     }
   }
+  # CloudWatch alarms publish to this stage's encrypted SNS alert topic (monitoring.tf).
+  statement {
+    sid       = "CloudWatchAlarmsToEncryptedTopic"
+    actions   = ["kms:Decrypt", "kms:GenerateDataKey*"]
+    resources = ["*"]
+    principals {
+      type        = "Service"
+      identifiers = ["cloudwatch.amazonaws.com"]
+    }
+  }
+
 }
 
 resource "aws_kms_key" "this" {
@@ -159,8 +194,10 @@ resource "aws_security_group" "this" {
   tags        = { Name = local.name }
 }
 
+# Without a load balancer the servers face the internet directly. With one, they accept port 80
+# from the ALB only (see load-balancer.tf).
 resource "aws_vpc_security_group_ingress_rule" "http" {
-  for_each          = toset(var.http_ingress_cidrs)
+  for_each          = toset(var.load_balancer ? [] : var.http_ingress_cidrs)
   security_group_id = aws_security_group.this.id
   description       = "Apps over HTTP (Traefik)"
   ip_protocol       = "tcp"
@@ -243,9 +280,10 @@ resource "aws_iam_instance_profile" "server" {
 # ---------------------------------------------------------------- the server
 
 resource "aws_instance" "server" {
+  count                  = var.server_count
   ami                    = data.aws_ssm_parameter.al2023.value
   instance_type          = var.instance_type
-  subnet_id              = aws_subnet.public.id
+  subnet_id              = aws_subnet.public[count.index].id
   vpc_security_group_ids = [aws_security_group.this.id]
   iam_instance_profile   = aws_iam_instance_profile.server.name
   ebs_optimized          = true
@@ -262,6 +300,13 @@ resource "aws_instance" "server" {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
     http_put_response_hop_limit = 1
+    instance_metadata_tags      = "enabled" # scripts/host read the PublicHost tag
+  }
+
+  # If the AWS hardware under the server fails, EC2 moves it to healthy hardware: same instance,
+  # disk and Elastic IP (backed by the alarms in monitoring.tf).
+  maintenance_options {
+    auto_recovery = "default"
   }
 
   root_block_device {
@@ -273,7 +318,7 @@ resource "aws_instance" "server" {
   }
 
   user_data = templatefile("${path.module}/templates/user-data.sh.tftpl", {
-    name         = local.name
+    name         = local.server_names[count.index]
     region       = var.region
     registry     = local.registry
     k3s_version  = var.k3s_version
@@ -281,7 +326,14 @@ resource "aws_instance" "server" {
     helm_sha256  = var.helm_sha256
   })
 
-  tags = { Name = local.name, Role = "k3s" }
+  tags = merge(
+    { Name = local.server_names[count.index], Role = "k3s", Backup = local.backup_tag },
+    # The address users reach the stage on (the ALB); read by the deploy scripts.
+    var.load_balancer ? { PublicHost = aws_lb.this[0].dns_name } : {},
+    # Where the database is and which secret holds its password; read by db-credentials
+    # (scripts/host/platform.sh) through the instance metadata.
+    var.database ? { DbHost = aws_db_instance.this[0].address, DbSecretArn = aws_secretsmanager_secret.db[0].arn } : {},
+  )
 
   lifecycle {
     # A new Amazon Linux release or a user-data edit must not silently rebuild the server
@@ -291,9 +343,20 @@ resource "aws_instance" "server" {
 }
 
 resource "aws_eip" "server" {
+  count    = var.server_count
   domain   = "vpc"
-  instance = aws_instance.server.id
-  tags     = { Name = local.name }
+  instance = aws_instance.server[count.index].id
+  tags     = { Name = local.server_names[count.index] }
 
   depends_on = [aws_internet_gateway.this]
+}
+
+moved {
+  from = aws_instance.server
+  to   = aws_instance.server[0]
+}
+
+moved {
+  from = aws_eip.server
+  to   = aws_eip.server[0]
 }

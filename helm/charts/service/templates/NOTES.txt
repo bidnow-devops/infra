@@ -2,7 +2,7 @@
   image:   {{ include "service.image" . }}
   release: {{ .Values.release | default "n/a" }}
 {{- if .Values.ingress.enabled }}
-  url:     http://{{ .Values.ingress.host }}{{ .Values.ingress.path }}
+  url:     http://{{ .Values.ingress.host }}{{ .Values.ingress.path }}{{ if .Values.ingress.anyHost }} (answers on any host name){{ end }}
 {{- end }}
 
 Check it:

@@ -59,3 +59,59 @@ variable "http_ingress_cidrs" {
   type        = list(string)
   default     = ["0.0.0.0/0"]
 }
+
+# ---------------------------------------------------------------- high availability
+
+variable "server_count" {
+  description = "How many servers (one per AZ). Each is a complete single-node k3s cluster running the same release. More than 1 needs load_balancer."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.server_count >= 1 && var.server_count <= 3
+    error_message = "server_count must be 1, 2 or 3."
+  }
+}
+
+variable "load_balancer" {
+  description = "Put an Application Load Balancer in front of the servers. Users then reach the stage on the ALB's address; traffic goes only to servers whose app is ready."
+  type        = bool
+  default     = false
+}
+
+# ---------------------------------------------------------------- data, backups, alerts
+
+variable "database" {
+  description = "Create a Postgres database on RDS shared by all of this stage's servers. false = the stage runs Postgres as a pod per namespace (platform/manifests)."
+  type        = bool
+  default     = false
+}
+
+variable "db_instance_class" {
+  description = "RDS instance size. db.t4g.micro (2 vCPU burst, 1 GiB) is plenty for the app."
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "protect_data" {
+  description = "Turn on deletion protection for the RDS database (terraform destroy then fails until it's turned off)."
+  type        = bool
+  default     = false
+}
+
+variable "snapshot_retain_count" {
+  description = "How many daily disk snapshots to keep per server."
+  type        = number
+  default     = 7
+}
+
+variable "alert_email" {
+  description = "Who is emailed when a server or the app is down (confirm the subscription email AWS sends). Empty = no email; the self-healing actions still run."
+  type        = string
+  default     = ""
+}
+
+variable "health_check_namespace" {
+  description = "Namespace whose /api/readyz the external uptime check watches (without a load balancer: <ns>.<ip>.sslip.io)."
+  type        = string
+}

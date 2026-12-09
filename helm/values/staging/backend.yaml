@@ -1,12 +1,28 @@
 component: backend
-# One replica: orders.json lives on a single ReadWriteOnce volume.
-replicaCount: 1
+# Orders are in Postgres (shared), so replicas are interchangeable: a pod can die, or be
+# drained, while the other keeps serving.
+replicaCount: 2
 
 env:
   PORT: "8080"
   APP_ENV: staging
   LOG_LEVEL: info
-  ORDERS_FILE: /app/data/orders.json
+
+# This namespace's Postgres pod (platform/manifests/nonprod/postgres.yaml). Address and
+# password come from Secret db, written by the server (scripts/host/platform.sh).
+database:
+  secretName: db
+
+# Only to the Postgres pod in this namespace.
+networkPolicy:
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
 
 probes:
   startup: { path: /api/healthz, periodSeconds: 2, failureThreshold: 30 }
@@ -16,11 +32,9 @@ probes:
 ingress:
   path: /api
 
-# orders.json survives restarts and redeploys (k3s local-path volume on the encrypted disk).
-persistence:
+podDisruptionBudget:
   enabled: true
-  mountPath: /app/data
-  size: 1Gi
+  minAvailable: 1
 
 resources:
   requests: { cpu: 50m, memory: 96Mi }

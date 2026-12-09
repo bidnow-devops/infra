@@ -12,6 +12,8 @@ probes:
 # Same host as the backend (set by deploy.sh); the backend's longer /api path wins for API calls.
 ingress:
   path: /
+  # Prod's servers sit behind a load balancer whose health checks carry no host name.
+  anyHost: true
 
 podDisruptionBudget:
   enabled: true

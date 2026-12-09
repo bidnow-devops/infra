@@ -23,3 +23,15 @@ variable "helm_version" {
 variable "helm_sha256" {
   type = string
 }
+
+variable "alert_email" {
+  description = "Emailed when a server or the app is down. Empty = no email (self-healing still works)."
+  type        = string
+  default     = ""
+}
+
+variable "server_count" {
+  description = "Servers behind the load balancer, one per AZ. 2 = survives losing one."
+  type        = number
+  default     = 2
+}

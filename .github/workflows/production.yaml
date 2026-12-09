@@ -46,13 +46,17 @@ jobs:
         if: steps.release.outputs.skip != 'true'
         run: scripts/release.sh verify-tested releases/prod.yaml
 
-      - name: Record current revisions (for rollback)
+      - name: Record what runs now (for rollback)
         if: steps.release.outputs.skip != 'true'
         run: |
+          # Prod has several servers; their Helm revision numbers differ, so remember the image.
           for c in backend frontend; do
-            rev="$(scripts/remote.sh prod scripts/host/history.sh prod "$c" | sed -n 's/^REVISION=//p')"
-            echo "PREV_REV_${c^^}=${rev}" >> "$GITHUB_ENV"
-            echo "$c currently at revision ${rev:-none}"
+            out="$(scripts/remote.sh prod scripts/host/history.sh prod "$c")"
+            digest="$(sed -n 's/^DIGEST=\(sha256:[a-f0-9]\{64\}\)$/\1/p' <<<"$out" | head -1)"
+            rel="$(sed -n 's/^RELEASE=\(.\+\)$/\1/p' <<<"$out" | head -1)"
+            echo "PREV_DIGEST_${c^^}=${digest}" >> "$GITHUB_ENV"
+            echo "PREV_RELEASE_${c^^}=${rel}" >> "$GITHUB_ENV"
+            echo "$c currently runs ${digest:-nothing} (release ${rel:-none})"
           done
 
       - name: Deploy backend
@@ -79,13 +83,13 @@ jobs:
         if: failure() && steps.release.outputs.skip != 'true'
         run: |
           for c in frontend backend; do
-            var="PREV_REV_${c^^}"
-            rev="${!var:-}"
-            if [[ -n "$rev" ]]; then
-              echo "Rolling back $c to revision $rev"
-              scripts/remote.sh prod scripts/host/rollback.sh prod "$c" "$rev"
+            dvar="PREV_DIGEST_${c^^}" rvar="PREV_RELEASE_${c^^}"
+            digest="${!dvar:-}" rel="${!rvar:-}"
+            if [[ -n "$digest" ]]; then
+              echo "Rolling back $c to $digest (release ${rel:-none}) on every prod server"
+              scripts/deploy.sh "$c" prod "$digest" "$rel"
             else
-              echo "No previous revision of $c (first deploy) - nothing to roll back to."
+              echo "No previous version of $c (first deploy) - nothing to roll back to."
             fi
           done
           echo "::error::Production deploy of $RELEASE failed and was rolled back. Revert the prod.yaml PR to keep Git in sync."

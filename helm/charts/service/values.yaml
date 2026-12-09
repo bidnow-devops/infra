@@ -44,7 +44,10 @@ service:
 ingress:
   enabled: true
   className: traefik
-  host: ""        # set by deploy.sh: <namespace>.<server-ip>.sslip.io
+  host: ""        # set by deploy.sh: <namespace>.<server-ip>.sslip.io (or the load balancer's name)
+  # true: answer on any host name. For a stage with its own servers behind a load balancer:
+  # the ALB's health checks (which carry no host name) then reach the app on each server.
+  anyHost: false
   path: /
 
 autoscaling:
@@ -61,6 +64,13 @@ networkPolicy:
   enabled: true
   egress: []
   allowHttpsEgress: false
+
+# Database settings for the app: mount Secret <secretName> (one file per key: host, port,
+# database, user, password, ca.pem; written into the namespace by the server, see
+# scripts/host/platform.sh) and point DB_CONFIG_DIR at it.
+database:
+  secretName: ""
+  mountPath: /var/run/db
 
 persistence:
   enabled: false

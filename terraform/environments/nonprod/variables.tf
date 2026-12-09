@@ -23,3 +23,9 @@ variable "helm_version" {
 variable "helm_sha256" {
   type = string
 }
+
+variable "alert_email" {
+  description = "Emailed when a server or the app is down. Empty = no email (self-healing still works)."
+  type        = string
+  default     = ""
+}
